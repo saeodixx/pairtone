@@ -47,7 +47,7 @@ cd app; flutter build apk --release --target-platform android-arm64
 
 서버를 인터넷에 올린 뒤에는 `--dart-define=SERVER=https://주소`를 붙이면 앱이 주소를 묻지 않아요.
 
-테스트는 `server`에서 `npm test`, `app`에서 `flutter test`예요.
+테스트는 `server`에서 `npm test`, `app`에서 `flutter test`예요. `dev`나 `main`으로 PR을 올리면 깃허브 액션이 테스트와 안드로이드 빌드를 자동으로 돌려요.
 
 ## 로고
 
