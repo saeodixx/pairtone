@@ -7,6 +7,10 @@ import 'main.dart';
 
 /// 24x24 선 그림
 abstract final class Ic {
+  static const eye = 'M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5-9.5-6.5-9.5-6.5M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0';
+  static const eyeOff =
+      '$eye'
+      'M4 4l16 16';
   static const back = 'M15 5l-7 7 7 7',
       close = 'M6 6l12 12M18 6L6 18',
       undo = 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3',

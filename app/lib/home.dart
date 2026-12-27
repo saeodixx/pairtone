@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
@@ -173,14 +174,22 @@ class _HomeState extends State<Home> {
     );
   }
 
+  /// 가릴 때는 아주 작게 읽어 뭉갠다. 색만 남고 누구인지는 알 수 없다.
   Widget _photo(Recent r) {
-    final f = account.thumb(r);
-    return f == null
-        ? const ColoredBox(color: panel)
-        : Image.file(
-            f,
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => const ColoredBox(color: panel),
+    final f = account.thumb(r), show = account.showPhotos;
+    if (f == null) return const ColoredBox(color: panel);
+    final photo = Image.file(
+      f,
+      key: ValueKey(show),
+      fit: BoxFit.cover,
+      cacheWidth: show ? null : 6,
+      errorBuilder: (_, _, _) => const ColoredBox(color: panel),
+    );
+    return show
+        ? photo
+        : ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24, tileMode: TileMode.clamp),
+            child: photo,
           );
   }
 
@@ -203,6 +212,17 @@ class _HomeState extends State<Home> {
         children: [
           // 사진 크기가 화면 높이를 늘리지 않게 자리만 채운다
           Positioned.fill(child: r != null ? _photo(r) : const _Still()),
+          if (r != null)
+            Positioned(
+              top: 10,
+              right: 10,
+              child: IcoButton(
+                account.showPhotos ? Ic.eye : Ic.eyeOff,
+                account.showPhotos ? '사진 가리기' : '사진 보이기',
+                account.togglePhotos,
+                bg: const Color(0xf01c1c1e),
+              ),
+            ),
           Positioned(
             left: 10,
             right: 10,

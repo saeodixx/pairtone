@@ -58,6 +58,8 @@ void main() {
       expect(find.text('하늘이 불러요'), findsOneWidget);
       await show(t, Home(full()));
       expect(find.text('하늘과 보정 중'), findsOneWidget);
+      // 사진은 가려진 채로 시작한다
+      expect(find.bySemanticsLabel('사진 보이기'), findsOneWidget);
       await show(t, Friends(full()));
       expect(find.text('내 친구 2'), findsOneWidget);
     });

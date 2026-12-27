@@ -63,6 +63,9 @@ class Account extends ChangeNotifier {
   List<Friend> friends = const [], requests = const [], calls = const [];
   List<Recent> recents = [];
 
+  /// 홈에서 사진을 또렷하게 보일지. 옆 사람이 볼 수 있어 처음에는 가린다.
+  bool showPhotos = false;
+
   /// 서버가 알려 주는 한마디 ("요청을 보냈어요" 같은 것)
   final said = StreamController<String>.broadcast();
 
@@ -81,6 +84,7 @@ class Account extends ChangeNotifier {
     id = p.getString('id') ?? '';
     name = p.getString('name') ?? '';
     pic = p.getString('pic');
+    showPhotos = p.getBool('showPhotos') ?? false;
     try {
       recents = [for (final r in jsonDecode(p.getString('recents') ?? '[]') as List) Recent.fromJson(r as Map)];
     } catch (_) {
@@ -90,6 +94,12 @@ class Account extends ChangeNotifier {
     if (_closed) return;
     notifyListeners();
     connect();
+  }
+
+  void togglePhotos() {
+    showPhotos = !showPhotos;
+    _prefs?.setBool('showPhotos', showPhotos);
+    notifyListeners();
   }
 
   Uri picUrl(String pic, [Uri? from]) => (from ?? server!).resolve('/api/pic/$pic');
