@@ -162,6 +162,18 @@ export function supabaseStore({ url, key, delay = 3000 }) {
     async getPic(id) { const res = await get('pics/' + id); return res && Buffer.from(await res.arrayBuffer()); },
     dropPic: id => drop(['pics/' + id]),
     async flush() { await Promise.all([rooms.drain(), people.drain()]); },
+    /// 카카오, 구글 로그인. 폰의 브라우저가 열 주소와, 돌아온 코드로 누구인지 알아내는 일
+    login: {
+      url: (via, challenge) => `${base}/auth/v1/authorize?${new URLSearchParams({ provider: via, redirect_to: 'pairtone://login', code_challenge: challenge, code_challenge_method: 's256' })}`,
+      async who(code, verifier) {
+        const res = await call('로그인', '/auth/v1/token?grant_type=pkce', {
+          method: 'POST', ok: [400, 404, 422], headers: { 'content-type': 'application/json' }, body: JSON.stringify({ auth_code: code, code_verifier: verifier }),
+        });
+        const user = (await res.json().catch(() => null))?.user;
+        if (!res.ok || !user?.id) return null;
+        return { uid: String(user.id), name: String(user.user_metadata?.name ?? user.user_metadata?.full_name ?? '') };
+      },
+    },
   };
 }
 
@@ -174,6 +186,7 @@ export function pickStore(env, dir) {
   }
   if (!url || !key) throw new Error('둘 다 있어야 하는데 하나가 비어 있어요: ' + (url ? 'SUPABASE_SECRET_KEY' : 'SUPABASE_URL'));
   if (!/^https?:\/\//.test(url)) throw new Error('SUPABASE_URL은 https://로 시작하는 주소예요.');
+  if (/[^\x21-\x7e]/.test(key)) throw new Error('SUPABASE_SECRET_KEY에 다른 글자가 섞여 있어요. 가려진 점(••••)이 아니라 복사 버튼으로 복사한 열쇠를 넣어 주세요.');
   if (key.startsWith('sb_publishable_')) throw new Error('SUPABASE_SECRET_KEY에 공개용 열쇠가 들어 있어요. sb_secret_으로 시작하는 secret 열쇠를 넣어 주세요.');
   return supabaseStore({ url, key });
 }

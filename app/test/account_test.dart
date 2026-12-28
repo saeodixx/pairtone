@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_together/account.dart';
 import 'package:photo_together/room.dart';
@@ -42,6 +43,58 @@ void main() {
     await node.exitCode;
     data.deleteSync(recursive: true);
   });
+
+  test('카카오로 로그인하면 새 폰에서도 같은 아이디로 들어간다', () async {
+    const port = 48733;
+    final server = Uri.parse('http://127.0.0.1:$port');
+    final fake = await Process.start('node', ['../server/fake/run.js'], environment: {'PORT': '$port'});
+    addTearDown(() async {
+      fake.kill();
+      await fake.exitCode;
+    });
+    await fake.stdout.transform(utf8.decoder).first;
+    // 브라우저가 하는 일: 로그인 화면을 열고 '동의하고 계속하기'를 눌러 돌아온다
+    var close = false;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('pairtone/login');
+    messenger.setMockMethodCallHandler(channel, (c) async {
+      if (close) return null;
+      final res = await (await HttpClient().getUrl(Uri.parse(c.arguments as String))).close();
+      return RegExp(r'href="(pairtone://login[^"]+)"').firstMatch(await utf8.decodeStream(res))![1];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final a = Account(), b = Account(), c = Account();
+    final t = await a.login(server, 'kakao');
+    expect((t!.name, a.token), ('지우', null));
+    await a.signUp(server, 'jiwoo.log', '지우', ticket: t);
+    await until(() => a.online);
+    expect(a.logins, ['kakao']);
+
+    expect(await b.login(server, 'kakao'), null);
+    expect(
+      [b.id, b.name, b.logins],
+      [
+        'jiwoo.log',
+        '지우',
+        ['kakao'],
+      ],
+    );
+    await until(() => b.online);
+    expect(a.online && a.token != b.token, true, reason: '예전 폰도 그대로 쓴다');
+    await b.login(server, 'google');
+    expect(b.logins, ['kakao', 'google']);
+    await until(() => a.logins.length == 2);
+
+    await c.signUp(server, 'haneul_', '하늘');
+    await expectLater(c.login(server, 'kakao'), throwsA(isA<ServerException>().having((e) => e.message, '말', contains('이미'))));
+    expect((c.id, c.logins.length), ('haneul_', 0));
+    close = true;
+    await expectLater(c.login(server, 'google'), throwsA(isA<ServerException>().having((e) => e.message, '말', contains('취소'))));
+    for (final x in [a, b, c]) {
+      x.dispose();
+    }
+  }, timeout: const Timeout(Duration(seconds: 40)));
 
   test('등록, 친구 요청, 부르기, 방에서 친구로 보이기', () async {
     final a = Account(), b = Account();

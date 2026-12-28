@@ -17,6 +17,7 @@
 
 ## 기능
 
+- **로그인:** 카카오나 Google로 들어오면 폰을 바꿔도 친구 목록이 그대로예요. 로그인 없이 시작해도 돼요. [켜는 방법](#카카오와-google-로그인-켜기)
 - **친구:** 아이디로 등록하고 바로 불러요. 친구가 아니면 링크나 방 코드로 들어와요.
 - **피부 7가지, 얼굴 모양 28가지, 메이크업 7가지:** 얼굴, 눈, 눈썹, 코, 입을 따로 바꿔요.
 - **터치 보정 9가지:** 밀기, 잡티 지우기, 매끈하게, 밝게, 음영, 하얗게, 보송하게, 또렷하게, 지우개. 얼굴이 없는 사진에도 써요.
@@ -75,6 +76,44 @@ cd server; node --env-file=.env server.js --local
 - 사진을 주고받는 양은 Render와 Supabase 모두 한 달에 5GB까지예요. 4MB 사진 한 장을 둘이 열면 Render에서 12MB쯤 써서, 한 달에 400장 남짓이에요. 넘으면 Render가 다음 달까지 서버를 멈춰요. Render에 카드를 등록해 두었으면 멈추지 않고 요금(1GB에 $0.15)이 나와요.
 - 새 버전을 올리는 1분쯤은 예전 서버와 새 서버가 같이 떠 있어서, 그때 바꾼 친구 목록이나 보정이 되돌아갈 수 있어요.
 - 서버 주소를 아는 사람은 누구나 등록할 수 있어요.
+
+## 카카오와 Google 로그인 켜기
+
+로그인은 없어도 앱을 쓸 수 있어요. 켜 두면 폰을 바꾸거나 앱을 지워도 같은 아이디로 돌아와요. 지금은 안드로이드에서만 돼요.
+
+먼저 위의 "서버를 인터넷에 올리기"를 끝내요. 아래에서 `내프로젝트`는 `https://….supabase.co`의 `….` 자리예요. 둘 중 하나만 켜도 돼요.
+
+**1. 돌아올 주소 (둘 다 필요해요)**
+
+Supabase의 Authentication > URL Configuration > Redirect URLs에 `pairtone://login`을 넣어요. 빠뜨리면 로그인한 뒤 앱으로 돌아오지 않아요.
+
+**2. 카카오**
+
+1. [Kakao Developers](https://developers.kakao.com)에서 앱을 만들어요.
+2. 카카오 로그인을 켜고, Redirect URI에 `https://내프로젝트.supabase.co/auth/v1/callback`을 넣어요.
+3. 앱 > 일반 > 비즈니스 정보에서 개인 개발자 비즈 앱으로 바꿔요. Supabase가 이메일도 함께 요청하는데, 이메일 동의는 비즈 앱만 켤 수 있어요. 본인인증이 필요해요.
+4. 동의항목에서 닉네임, 프로필 사진, 카카오계정(이메일)을 켜요. 이메일은 "선택 동의"로 둬요.
+5. Supabase의 Authentication > Providers > Kakao를 켜고, Client ID에는 REST API 키를, Client Secret에는 카카오 로그인의 Client Secret을 넣어요. "Allow users without an email"도 켜요.
+
+**3. Google**
+
+1. [Google Cloud Console](https://console.cloud.google.com)에서 프로젝트를 만들고 OAuth 동의 화면을 채워요.
+2. OAuth 클라이언트 ID를 "웹 애플리케이션"으로 만들어요. 안드로이드가 아니에요. 승인된 리디렉션 URI에 `https://내프로젝트.supabase.co/auth/v1/callback`을 넣어요.
+3. 나온 Client ID와 Client Secret을 Supabase의 Authentication > Providers > Google에 넣고 켜요.
+
+**4. 버튼이 보이게 빌드하기**
+
+켠 것만 `LOGIN`에 적어요. 적지 않으면 버튼이 나오지 않아요.
+
+```powershell
+cd app; flutter build apk --release --target-platform android-arm64 --dart-define=SERVER=https://주소 --dart-define=LOGIN=kakao,google
+```
+
+카카오와 Google의 Client Secret은 Supabase 화면에만 넣어요. 앱, 깃허브, Render에는 넣지 않아요.
+
+이미 아이디가 있으면 친구 화면 > 내 프로필에서 로그인을 연결해요. 로그인 하나는 아이디 하나에만 연결돼요. 로그인하는 도중에 서버가 다시 켜지면 처음부터 다시 로그인해야 해요.
+
+계정을 등록하기 전에 에뮬레이터에서 흐름만 볼 수도 있어요. `server`에서 `node fake/run.js`를 켜고, 화면에 나온 두 번호로 `adb reverse tcp:번호 tcp:번호`를 한 번씩 해요. 앱은 `--dart-define=SERVER=http://127.0.0.1:4871 --dart-define=LOGIN=kakao,google`로 디버그 빌드해요. 진짜 카카오와 Google 대신 가짜 로그인 화면이 떠요.
 
 ## 로고
 

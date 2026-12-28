@@ -10,6 +10,7 @@ import 'package:photo_together/album.dart';
 import 'package:photo_together/editor.dart';
 import 'package:photo_together/friends.dart';
 import 'package:photo_together/home.dart';
+import 'package:photo_together/login.dart';
 import 'package:photo_together/main.dart';
 import 'package:photo_together/react.dart';
 import 'package:photo_together/render.dart';
@@ -119,6 +120,40 @@ void main() {
       ..recents = [
         for (var i = 0; i < 4; i++) Recent('http://127.0.0.1:9', 'abcd234$i', DateTime.now().subtract(Duration(days: i)), [(name: '하늘', pic: null)]),
       ];
+
+    testWidgets('로그인을 고르거나, 로그인 없이 시작하거나, 프로필에서 연결한다: $label', (t) async {
+      final before = loginWith;
+      loginWith = ['kakao', 'google'];
+      addTearDown(() => loginWith = before);
+      Future<void> tap(String text) async {
+        await t.scrollUntilVisible(find.text(text), 80, scrollable: find.byType(Scrollable).first);
+        await t.pump();
+        await t.tap(find.text(text));
+        await t.pumpAndSettle();
+      }
+
+      await show(t, Setup(Account()));
+      expect(find.text('카카오 로그인'), findsOneWidget);
+      expect(find.text('Google로 계속하기'), findsOneWidget);
+      expect(find.byKey(const Key('id')), findsNothing);
+      for (final b in t.widgetList(find.byType(LoginButton))) {
+        expect(t.getSize(find.byWidget(b)).height, greaterThanOrEqualTo(48));
+      }
+      await tap('카카오 로그인');
+      expect(find.textContaining('서버 주소를 적어'), findsOneWidget);
+      await tap('로그인 없이 시작하기');
+      expect(find.byKey(const Key('id')), findsOneWidget);
+      expect(find.textContaining('서버 주소를 적어'), findsNothing);
+      await t.binding.handlePopRoute(); // 뒤로 가면 앱이 꺼지지 않고 고르는 화면으로
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('id')), findsNothing);
+
+      final me = full()..logins = ['kakao'];
+      await show(t, Scaffold(body: SingleChildScrollView(child: LinkLogin(me))));
+      expect(find.text('카카오 로그인'), findsNothing);
+      expect(find.textContaining('카카오 로그인을 연결했어요'), findsOneWidget);
+      expect(find.text('Google로 계속하기'), findsOneWidget);
+    });
 
     testWidgets('시작·홈·친구 화면이 넘치지 않는다: $label', (t) async {
       final a = full();

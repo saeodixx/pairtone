@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -57,6 +58,9 @@ class Recent {
   };
 }
 
+/// 카카오나 구글로 확인했지만 아직 아이디가 없는 사람. 아이디를 정할 때 flow를 같이 낸다.
+typedef Ticket = ({String flow, String name});
+
 /// 내 아이디와 친구 목록. 서버와 계속 이어져 있어 친구 요청과 부르기가 바로 온다.
 class Account extends ChangeNotifier {
   SharedPreferences? _prefs;
@@ -66,6 +70,9 @@ class Account extends ChangeNotifier {
   String? token;
   String id = '', name = '';
   String? pic;
+
+  /// 이 아이디에 연결한 로그인 (kakao, google)
+  List<String> logins = const [];
   List<Friend> friends = const [], requests = const [], calls = const [];
   List<Recent> recents = [];
 
@@ -93,6 +100,7 @@ class Account extends ChangeNotifier {
     id = p.getString('id') ?? '';
     name = p.getString('name') ?? '';
     pic = p.getString('pic');
+    logins = p.getStringList('logins') ?? const [];
     showPhotos = p.getBool('showPhotos') ?? false;
     hearReacts = p.getBool('hearReacts') ?? true;
     buzzReacts = p.getBool('buzzReacts') ?? false;
@@ -127,16 +135,56 @@ class Account extends ChangeNotifier {
 
   Uri picUrl(String pic, [Uri? from]) => (from ?? server!).resolve('/api/pic/$pic');
 
-  Future<void> signUp(Uri at, String newId, String newName) async {
-    final m = await _post(at.resolve('/api/people'), utf8.encode(jsonEncode({'id': newId, 'name': newName})));
+  Future<void> signUp(Uri at, String newId, String newName, {Ticket? ticket}) async {
+    final m = await _post(at.resolve('/api/people'), utf8.encode(jsonEncode({'id': newId, 'name': newName, 'login': ?ticket?.flow})));
+    await _enter(at, m['token'] as String, newId.trim().toLowerCase(), newName.trim());
+  }
+
+  Future<void> _enter(Uri at, String newToken, String newId, String newName, [String? newPic, List<String> newLogins = const []]) async {
     server = at;
-    token = m['token'] as String;
-    id = newId.trim().toLowerCase();
-    name = newName.trim();
-    pic = null;
+    token = newToken;
+    id = newId;
+    name = newName;
+    pic = newPic;
+    logins = newLogins;
     await _keep();
     notifyListeners();
     connect();
+  }
+
+  static const _browser = MethodChannel('pairtone/login');
+
+  /// 브라우저에서 카카오나 구글로 로그인한다. 등록한 기기면 내 아이디에 연결하고, 쓰던 사람이면 그 아이디로 들어간다.
+  /// 처음 온 사람이면 아이디를 정할 때 쓸 [Ticket]을 준다. [wait]는 서버를 기다리는 동안 알릴 때 쓴다.
+  Future<Ticket?> login(Uri at, String via, {Future<Map> Function(Future<Map>)? wait}) async {
+    Future<Map> ask(String path, Map body, [String? mine]) {
+      final f = _post(at.resolve(path), utf8.encode(jsonEncode(body)), token: mine);
+      return wait == null ? f : wait(f);
+    }
+
+    final mine = token, start = await ask('/api/login/start', {'via': via});
+    final String? back;
+    try {
+      back = await _browser.invokeMethod<String>('open', start['url']);
+    } catch (_) {
+      throw ServerException('브라우저를 열지 못했어요. 브라우저 앱이 있는지 확인해 주세요.');
+    }
+    if (back == null) throw ServerException('로그인을 취소했어요.');
+    final code = Uri.tryParse(back)?.queryParameters['code'];
+    if (code == null) throw ServerException('로그인을 마치지 못했어요. 다시 로그인해 주세요.');
+    final m = await ask('/api/login', {'flow': start['flow'], 'code': code}, mine);
+    if (_closed) return null;
+    final id = m['id'] as String?;
+    if (id == null) return (flow: start['flow'] as String, name: m['name'] as String);
+    final vias = [...(m['logins'] as List).cast<String>()];
+    if (m['token'] case final String t) {
+      await _enter(at, t, id, m['name'] as String, m['pic'] as String?, vias);
+    } else {
+      logins = vias;
+      await _keep();
+      notifyListeners();
+    }
+    return null;
   }
 
   Future<void> _keep() async {
@@ -148,11 +196,13 @@ class Account extends ChangeNotifier {
     await put('id', id);
     await put('name', name);
     await put('pic', pic);
+    await p.setStringList('logins', logins);
   }
 
   /// 이 기기에서 로그아웃. 다른 서버로 옮길 때 쓴다.
   Future<void> leave() async {
     token = null;
+    logins = const [];
     friends = requests = calls = const [];
     disconnect();
     await _keep();
@@ -236,6 +286,7 @@ class Account extends ChangeNotifier {
         online = true;
         name = me.name;
         pic = me.pic;
+        logins = [...?((m['me'] as Map)['logins'] as List?)?.cast<String>()];
         List<Friend> list(String k) => [for (final f in m[k] as List) Friend(f as Map)];
         friends = list('friends');
         requests = list('requests');

@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'account.dart';
 import 'album.dart';
 import 'home.dart';
+import 'login.dart';
 import 'main.dart';
 import 'render.dart';
 import 'room.dart';
@@ -232,7 +233,11 @@ class _ProfileState extends State<_Profile> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('이 기기에서 나갈까요?'),
-        content: Text('비밀번호가 없어서, 나가면 ${account.id} 아이디로 다시 들어올 수 없어요. 친구 목록도 새로 만들어야 해요.'),
+        content: Text(
+          account.logins.isEmpty
+              ? '비밀번호가 없어서, 나가면 ${account.id} 아이디로 다시 들어올 수 없어요. 친구 목록도 새로 만들어야 해요.'
+              : '${account.logins.map((v) => loginNames[v] ?? v).join(', ')} 로그인으로 ${account.id} 아이디에 다시 들어올 수 있어요.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('취소')),
           TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('나가기')),
@@ -272,6 +277,7 @@ class _ProfileState extends State<_Profile> {
             Navigator.pop(context);
           }, height: 42),
         ),
+        if (loginWith.isNotEmpty) ...[const SizedBox(height: 18), LinkLogin(account)],
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 16, 6, 4),
           child: Text('아이디 ${account.id}\n서버 ${account.server}', style: const TextStyle(fontSize: 14, height: 1.6, color: dim)),

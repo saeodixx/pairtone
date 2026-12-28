@@ -14,6 +14,8 @@ const MAX_UPLOAD = 50 * 1024 * 1024; // Supabase 무료가 받는 가장 큰 파
 const MAX_UPLOADING = 3; // 한꺼번에 받는 사진 수. 무료 서버는 메모리가 512MB다
 const HELLO = 10000; // 이 안에 인사하지 않는 접속은 끊는다 (ms)
 const MAX_PIC = 600 * 1024;
+const FLOW = 10 * 60 * 1000, MAX_FLOWS = 1000; // 브라우저로 로그인하고 아이디를 정할 때까지 기다리는 시간과 사람 수
+const VIAS = ['kakao', 'google'];
 const REACT_GAP = 250; // 이모지를 이보다 자주 보내면 버린다 (ms)
 const ROOM = /^[a-z0-9]{8}$/;
 export const KEEP = 7 * 24 * 3600 * 1000; // 이만큼 아무도 안 연 방은 사진까지 지운다
@@ -36,6 +38,7 @@ const lanAddress = () => new Promise(resolve => {
 
 export function createApp({ dataDir = path.join(ROOT, 'data'), store = fileStore(dataDir), lan = false } = {}) {
   const rooms = new Map(), loading = new Map(), people = createPeople(store);
+  const flows = new Map(); // 로그인하는 중인 사람. 번호는 앱만 알고 브라우저 주소에는 나오지 않는다
   let uploading = 0;
 
   // 같은 방을 동시에 열어도 한 번만 읽어서 모두 같은 것을 쓴다. 못 읽으면 빈 방으로 열지 않고 실패한다
@@ -109,15 +112,44 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), store = fileStore
     } finally { uploading--; }
   }
 
+  const bearer = req => people.find((req.headers.authorization ?? '').replace(/^Bearer /, ''));
+  const readJson = async req => { try { return JSON.parse(await body(req, 2048)); } catch { return null; } };
+  const flowOf = id => { const f = flows.get(id); return f && Date.now() - f.at < FLOW ? f : null; };
+  const again = '로그인을 마치지 못했어요. 다시 로그인해 주세요.';
+
   async function signUp(req, res) {
-    const buf = await body(req, 2048);
-    let m = null; try { m = JSON.parse(buf); } catch {}
-    const made = await people.create(m?.id, m?.name);
+    const m = await readJson(req), f = m?.login === undefined ? null : flowOf(m.login);
+    if (m?.login !== undefined && !f?.uid) return json(res, 400, { error: again });
+    const made = await people.create(m?.id, m?.name, f);
+    if (f && made.token) flows.delete(m.login);
     json(res, made.error ? 400 : 200, made);
   }
 
+  async function startLogin(req, res) {
+    const via = (await readJson(req))?.via;
+    if (!store.login || !VIAS.includes(via)) return json(res, 400, { error: '이 서버에서는 카카오와 구글 로그인을 쓸 수 없어요.' });
+    for (const [id, f] of flows) if (Date.now() - f.at >= FLOW || flows.size >= MAX_FLOWS) flows.delete(id); else break; // 오래된 것부터 들어 있다
+    const flow = crypto.randomBytes(24).toString('hex'), verifier = crypto.randomBytes(32).toString('base64url');
+    flows.set(flow, { via, verifier, at: Date.now() });
+    json(res, 200, { flow, url: store.login.url(via, crypto.createHash('sha256').update(verifier).digest('base64url')) });
+  }
+
+  // 쓰던 아이디면 열쇠를, 처음이면 이름만 준다. 이미 등록한 기기에서 부르면 그 아이디에 연결한다
+  async function login(req, res) {
+    const m = await readJson(req), f = flowOf(m?.flow), me = req.headers.authorization ? bearer(req) : null;
+    if (req.headers.authorization && !me) return json(res, 401, { error: '다시 등록해 주세요.' });
+    const who = f && typeof m.code === 'string' ? await store.login.who(m.code.slice(0, 200), f.verifier) : null;
+    if (!who) return json(res, 400, { error: again });
+    const u = me ?? people.byLogin(who.uid);
+    if (!u) { f.uid = who.uid; return json(res, 200, { name: who.name }); }
+    flows.delete(m.flow);
+    const error = await people.link(u, { uid: who.uid, via: f.via });
+    if (error) return json(res, 400, { error });
+    json(res, 200, { ...people.card(u), logins: people.vias(u), ...(!me && { token: await people.enter(u) }) });
+  }
+
   async function setPic(req, res) {
-    const u = people.find((req.headers.authorization ?? '').replace(/^Bearer /, ''));
+    const u = bearer(req);
     if (!u) return json(res, 401, { error: '다시 등록해 주세요.' });
     const buf = await body(req, MAX_PIC), type = buf && sniff(buf);
     if (type !== 'image/jpeg' && type !== 'image/png') return json(res, 415, { error: '프로필 사진을 올리지 못했어요.' });
@@ -139,6 +171,8 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), store = fileStore
       const foreign = req.headers.origin && new URL(req.headers.origin).host !== req.headers.host;
       if (foreign && req.method !== 'GET') { res.writeHead(403); return res.end(); }
       if (p === '/api/people' && req.method === 'POST') return await signUp(req, res);
+      if (p === '/api/login/start' && req.method === 'POST') return await startLogin(req, res);
+      if (p === '/api/login' && req.method === 'POST') return await login(req, res);
       if (p === '/api/pic' && req.method === 'POST') return await setPic(req, res);
       if ((m = p.match(/^\/api\/pic\/([^/]+)$/)) && ROOM.test(m[1])) {
         const pic = await store.getPic(m[1]);
