@@ -45,6 +45,8 @@ void main() {
     expect(RegExp(r"'(\w+)'").allMatches(f).map((m) => m[1]).toList(), filters.keys.toList());
     final t = RegExp(r"TOOLS = \[(.*?)\]").firstMatch(js)![1]!;
     expect(RegExp(r"'(\w+)'").allMatches(t).map((m) => m[1]).toList(), [...touchTools.keys, 'back']);
+    final r = RegExp(r"REACTS = \[(.*?)\]").firstMatch(js)![1]!;
+    expect(RegExp(r"'(.+?)'").allMatches(r).map((m) => m[1]).toList(), reacts);
     expect(js, contains('MAX_TOUCHES = ${Touch.limit}'));
     expect(js, contains('MAX_POINTS = ${Touch.most}'));
   });

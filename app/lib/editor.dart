@@ -11,10 +11,13 @@ import 'package:share_plus/share_plus.dart';
 import 'account.dart';
 import 'edits.dart';
 import 'friends.dart';
+import 'history.dart';
 import 'home.dart';
 import 'main.dart';
+import 'react.dart';
 import 'render.dart';
 import 'room.dart';
+import 'saved.dart';
 import 'stage.dart';
 import 'touch.dart';
 import 'ui.dart';
@@ -22,13 +25,22 @@ import 'ui.dart';
 const _tabs = ['AI', '피부', '얼굴', '터치', '보정', '필터', '자르기'];
 const _ai = 0, _skin = 1, _face = 2, _touch = 3, _tone = 4, _crop = 6;
 
+/// 친구와 같이 있을 때 쓸 수 있는 탭
+const _shared = {_skin, _face, _touch};
+
 class Editor extends StatefulWidget {
-  const Editor(this.room, this.account, {super.key, this.pick = false});
+  const Editor(this.room, this.account, {super.key, this.pick = false, this.save = false, this.called});
   final Room room;
   final Account account;
 
   /// 들어가자마자 사진첩을 연다
   final bool pick;
+
+  /// 사진이 준비되면 저장 창을 연다
+  final bool save;
+
+  /// 방을 만들면서 이미 부른 친구
+  final Friend? called;
   @override
   State<Editor> createState() => _EditorState();
 }
@@ -57,7 +69,16 @@ class _EditorState extends State<Editor> {
 
   /// 탭마다 마지막으로 고른 항목
   final _on = <String, String>{_tabs[_skin]: skins.first.key, _tabs[_tone]: adjusts.first.key, for (final e in faces.entries) e.key: e.value.first.key};
-  late bool _pickSoon = widget.pick;
+  late bool _pickSoon = widget.pick, _saveSoon = widget.save;
+
+  // 친구 소식과 이모지
+  ({News kind, Person who})? _news;
+  Timer? _newsTimer, _waitTimer;
+  Friend? _waiting; // 불러 놓고 기다리는 친구
+  bool _warned = false; // 부르기 전 안내는 한 번만
+  bool _dock = false;
+  String? _emoji;
+  Reaction? _felt; // 마지막으로 받은 이모지
   late final StreamSubscription<String> _said = widget.account.said.stream.listen(_say);
 
   @override
@@ -65,22 +86,80 @@ class _EditorState extends State<Editor> {
     super.initState();
     _said;
     Renderer.load().then((r) {
-      if (mounted) setState(() => renderer = r);
+      if (!mounted) return;
+      setState(() => renderer = r);
+      _first();
     });
-    room.addListener(_first);
+    room
+      ..hear = widget.account.hearReacts
+      ..addListener(_first)
+      ..news.addListener(_heard)
+      ..reactions.addListener(_feel);
+    if (widget.called != null) _wait(widget.called!);
     // 이 화면이 뜨기 전에 이미 연결됐을 수도 있다
-    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _first() : null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _first();
+      if (room.news.value != null) _heard();
+    });
   }
 
   void _first() {
+    // 같이 있으면 얼굴 보정만. 자르던 중이었다면 거기까지 마무리한다
+    if (room.together && !_shared.contains(tab)) {
+      room
+        ..commit()
+        ..hold(null);
+      setState(() {
+        tab = _skin;
+        dragging = compare = false;
+      });
+    }
+    // 얼굴까지 찾은 뒤라야 보정이 빠지지 않고 저장된다
+    if (_saveSoon && room.image != null && room.fx != null && renderer != null) {
+      _saveSoon = false;
+      _save();
+    }
     if (!_pickSoon || !room.online) return;
     _pickSoon = false;
     if (room.photo == null) _pick();
   }
 
+  void _heard() {
+    final n = room.news.value;
+    if (n == null) return;
+    setState(() {
+      _news = n;
+      if (n.kind != News.left && n.who.user != null && n.who.user == _waiting?.id) _waiting = null;
+      if (!room.together) {
+        _dock = false;
+        _emoji = null;
+      }
+    });
+    _newsTimer?.cancel();
+    _newsTimer = Timer(const Duration(seconds: 5), () => setState(() => _news = null));
+  }
+
+  void _feel() {
+    final r = room.reactions.value.where((r) => r.by != room.me).lastOrNull;
+    if (r != null && r != _felt && widget.account.buzzReacts) HapticFeedback.mediumImpact();
+    if (r != _felt) setState(() => _felt = r);
+  }
+
+  void _wait(Friend f) {
+    _waiting = f;
+    _waitTimer?.cancel();
+    _waitTimer = Timer(const Duration(seconds: 30), () => setState(() => _waiting = null));
+  }
+
   @override
   void dispose() {
-    room.removeListener(_first);
+    room
+      ..removeListener(_first)
+      ..news.removeListener(_heard)
+      ..reactions.removeListener(_feel);
+    _newsTimer?.cancel();
+    _waitTimer?.cancel();
     _said.cancel();
     super.dispose();
   }
@@ -130,7 +209,38 @@ class _EditorState extends State<Editor> {
 
   Uri? _pic(Person p) => p.pic == null ? null : room.server.resolve('/api/pic/${p.pic}');
 
-  void _invite() => showPanel<void>(context, '친구 부르기', (c) => [_Invite(room, widget.account, _say)]);
+  /// 같이 있으면 못 하게 되는 일이 있으니, 처음 부를 때 먼저 알려 준다
+  void _invite() {
+    if (_warned || room.together || room.image == null) return _friends();
+    _warned = true;
+    showPanel<void>(
+      context,
+      '친구를 부를까요?',
+      (c) => [
+        const Text('같이 있을 때는 얼굴 보정만 할 수 있어요. 자르기, 색, 필터는 지금 먼저 끝내 두면 그대로 남아요.', style: TextStyle(fontSize: 15, height: 1.55, color: dim)),
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            Expanded(child: Pill('더 보정하기', () => Navigator.pop(c), strong: false, height: 56, wide: true)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Pill(
+                '친구 부르기',
+                () {
+                  Navigator.pop(c);
+                  _friends();
+                },
+                height: 56,
+                wide: true,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  void _friends() => showPanel<void>(context, '친구 부르기', (c) => [_Invite(room, widget.account, _say, (f) => setState(() => _wait(f)))]);
 
   void _save() {
     final src = room.image!;
@@ -226,21 +336,25 @@ class _EditorState extends State<Editor> {
     final src = room.image!.clone();
     final fx = room.fx;
     final edits = room.edits.copy(), original = room.original!, name = room.fileName;
-    String message;
+    String? message;
+    Saved? saved;
     try {
       if (!await Gal.hasPermission() && !await Gal.requestPermission()) {
         message = '사진첩 권한을 허용해야 저장할 수 있어요.';
       } else {
         Uint8List bytes;
+        var size = Size(src.width.toDouble(), src.height.toDouble());
         if (kind == 'raw') {
           bytes = original;
         } else {
           final full = await renderFull(renderer!, src, edits, fx: fx, onProgress: (v) => progress.value = v);
           progress.value = null;
+          size = Size(full.width.toDouble(), full.height.toDouble());
           bytes = await encode(full, png: kind == 'png', original: original);
         }
-        await Gal.putImageBytes(bytes, name: kind == 'raw' ? name : '${name}_pairtone');
-        message = '사진첩에 저장했어요.';
+        final as = kind == 'raw' ? name : '${name}_pairtone';
+        await Gal.putImageBytes(bytes, name: as);
+        saved = Saved(bytes: bytes, name: as, size: size);
       }
     } on GalException catch (e) {
       message = e.type == GalExceptionType.notEnoughSpace ? '저장 공간이 부족해요.' : '사진첩에 저장하지 못했어요.';
@@ -249,8 +363,10 @@ class _EditorState extends State<Editor> {
       message = '사진을 만들지 못했어요. 다시 시도해 주세요.';
     }
     src.dispose();
+    if (!nav.mounted) return;
     nav.pop();
-    _say(message);
+    if (saved != null) nav.push(MaterialPageRoute<void>(builder: (_) => saved!));
+    if (message != null) _say(message);
   }
 
   @override
@@ -275,7 +391,14 @@ class _EditorState extends State<Editor> {
                     padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 18),
                     child: const Text('서버에 연결하는 중이에요. 바꾼 내용은 연결되면 친구에게 보여요.', style: TextStyle(fontSize: 14, height: 1.4)),
                   ),
-                Expanded(child: ready ? _stage() : _empty()),
+                Expanded(
+                  child: Stack(
+                    children: [
+                      Positioned.fill(child: ready ? _stage() : _empty()),
+                      if (_notice() case final n?) Positioned(top: 10, left: 10, right: 10, child: Center(child: n)),
+                    ],
+                  ),
+                ),
                 if (ready) _panel(),
               ],
             ),
@@ -317,6 +440,36 @@ class _EditorState extends State<Editor> {
       ],
     ),
   );
+
+  /// 사진 위에 뜨는 소식 한 장. 친구 소식이 먼저고, 없으면 기다리는 친구
+  Widget? _notice() {
+    if (_news case final n?) {
+      final more = room.people.length - 1, name = n.who.name;
+      final (title, body) = switch (n.kind) {
+        News.came => ('${withJosa(name, '이', '가')} 들어왔어요', '이제 얼굴 보정만 할 수 있어요'),
+        News.here => (more > 0 ? '$name 외 $more명과 함께 있어요' : '${withJosa(name, '과', '와')} 함께 있어요', '이제 얼굴 보정만 할 수 있어요'),
+        News.left => ('${withJosa(name, '이', '가')} 나갔어요', room.together ? '남은 친구와 계속 보정할 수 있어요' : '자르기, 색, 필터를 다시 쓸 수 있어요'),
+      };
+      return Notice(key: ValueKey(n), url: _pic(n.who), ring: n.who.color, name: name, title: title, body: body);
+    }
+    final f = _waiting;
+    if (f == null) return null;
+    return Notice(
+      url: f.pic == null ? null : widget.account.picUrl(f.pic!),
+      name: f.name,
+      title: '${withJosa(f.name, '을', '를')} 불렀어요',
+      body: '들어오면 바로 같이 보여요',
+      action: Pill(
+        '다시 부르기',
+        () {
+          widget.account.call(f.id, room.code);
+          setState(() => _wait(f));
+        },
+        strong: false,
+        height: 48,
+      ),
+    );
+  }
 
   Widget _empty() => Center(
     child: SingleChildScrollView(
@@ -373,8 +526,9 @@ class _EditorState extends State<Editor> {
             ratio: ratio,
             plain: compare,
             split: split,
-            brush: tab == _touch && !compare ? (tool: tool, size: _size[tool]!, strength: _power[tool]!) : null,
+            brush: tab == _touch && !compare && _emoji == null ? (tool: tool, size: _size[tool]!, strength: _power[tool]!) : null,
             showBrush: sizing,
+            onSpot: _emoji == null || !room.online || room.people.isEmpty ? null : (at) => room.react(_emoji!, at),
             onFull: () => _say('터치 보정이 가득 찼어요. 되돌리거나 초기화한 뒤에 더 할 수 있어요.'),
             guide: tab == _face && dragging && group != '메이크업' ? group : null,
           ),
@@ -384,7 +538,74 @@ class _EditorState extends State<Editor> {
           Positioned(right: 12, top: 12, child: IgnorePointer(child: _chip('AI 보정'))),
         ],
         if (tab != _crop)
-          Positioned(left: 12, bottom: 12, child: IcoButton(Ic.photo, '사진 바꾸기', room.online ? _pick : null, bg: const Color(0xe61c1c1e), size: 44)),
+          Positioned(
+            left: 12,
+            bottom: 12,
+            child: Row(
+              children: [
+                IcoButton(Ic.photo, '사진 바꾸기', room.online ? _pick : null, bg: const Color(0xe61c1c1e)),
+                const SizedBox(width: 8),
+                IcoButton(Ic.history, '보정 기록', () => showHistory(context, room), bg: const Color(0xe61c1c1e)),
+              ],
+            ),
+          ),
+        if (_felt != null || _emoji != null)
+          Positioned(
+            left: 12,
+            top: 12,
+            child: IgnorePointer(
+              child: _felt == null
+                  ? _chip('과한 곳을 톡 눌러요')
+                  : Container(
+                      padding: const EdgeInsets.fromLTRB(5, 5, 14, 5),
+                      decoration: BoxDecoration(color: const Color(0xe61c1c1e), borderRadius: BorderRadius.circular(24)),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ExcludeSemantics(
+                            child: Avatar(url: _pic(_felt!.by), size: 32, ring: _felt!.by.color, label: _felt!.by.name),
+                          ),
+                          const SizedBox(width: 8),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 130),
+                            child: Text(
+                              _felt!.by.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(_felt!.emoji, style: const TextStyle(fontSize: 18)),
+                        ],
+                      ),
+                    ),
+            ),
+          ),
+        if (room.online && room.people.isNotEmpty)
+          Positioned(
+            right: 0,
+            top: 12,
+            bottom: 64,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ReactDock(
+                open: _dock,
+                picked: _emoji,
+                to: room.people.values.map((p) => p.name).join(', '),
+                hint: !widget.account.knowsReacts,
+                onOpen: (on) {
+                  setState(() {
+                    _dock = on;
+                    if (!on) _emoji = null;
+                  });
+                  if (on && !widget.account.knowsReacts) widget.account.setReacts(knows: true);
+                },
+                onPick: (e) => setState(() => _emoji = e),
+                onSettings: () => showReactSettings(context, widget.account, room),
+              ),
+            ),
+          ),
         if (tab != _crop && !split)
           Positioned(
             right: 12,
@@ -421,29 +642,30 @@ class _EditorState extends State<Editor> {
           children: [
             const SizedBox(width: 6),
             for (final (i, t) in _tabs.indexed)
-              Expanded(
-                child: Semantics(
-                  selected: i == tab,
-                  button: true,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => setState(() => tab = i),
-                    child: Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 3),
-                          child: Text(
-                            t,
-                            maxLines: 1,
-                            style: TextStyle(fontSize: 16, color: i == tab ? ink : dim, fontWeight: i == tab ? FontWeight.w700 : FontWeight.w500),
+              if (!room.together || _shared.contains(i))
+                Expanded(
+                  child: Semantics(
+                    selected: i == tab,
+                    button: true,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => setState(() => tab = i),
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: Text(
+                              t,
+                              maxLines: 1,
+                              style: TextStyle(fontSize: 16, color: i == tab ? ink : dim, fontWeight: i == tab ? FontWeight.w700 : FontWeight.w500),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
             const SizedBox(width: 6),
           ],
         ),
@@ -452,14 +674,6 @@ class _EditorState extends State<Editor> {
   );
 
   Person? _holder(String key) => room.people.values.where((p) => p.holding == key).firstOrNull;
-
-  static String _title(String key) => switch (key) {
-    'geo' => '자르기',
-    'touch' => '터치 보정',
-    'filterAmt' => '필터',
-    'aiAmt' => 'AI 보정',
-    _ => everything.where((a) => a.key == key).firstOrNull?.name ?? '사진',
-  };
 
   /// 조절 칸 맨 위 한 줄. 친구가 만지는 중이면 그것부터 알려 준다.
   Widget _status(String? idle, {VoidCallback? reset}) {
@@ -493,7 +707,7 @@ class _EditorState extends State<Editor> {
                             text: who.name,
                             style: const TextStyle(color: ink, fontWeight: FontWeight.w700),
                           ),
-                          TextSpan(text: '${withJosa(who.name, '이', '가').substring(who.name.length)} ${withJosa(_title(who.holding!), '을', '를')} 만지고 있어요'),
+                          TextSpan(text: '${withJosa(who.name, '이', '가').substring(who.name.length)} ${withJosa(adjustName(who.holding!), '을', '를')} 만지고 있어요'),
                         ],
                       ),
                       maxLines: 1,
@@ -875,10 +1089,11 @@ class _EditorState extends State<Editor> {
 
 /// 친구 부르기 창의 내용
 class _Invite extends StatelessWidget {
-  const _Invite(this.room, this.account, this.tell);
+  const _Invite(this.room, this.account, this.tell, this.onCall);
   final Room room;
   final Account account;
   final void Function(String) tell;
+  final void Function(Friend) onCall;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -927,6 +1142,7 @@ class _Invite extends StatelessWidget {
                       Pill('부르기', () {
                         account.call(f.id, room.code);
                         Navigator.pop(context);
+                        onCall(f);
                       }),
                   ],
                 ),

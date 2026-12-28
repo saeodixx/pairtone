@@ -24,13 +24,14 @@ class Friend {
 
 /// 같이 보정한 사진 한 장의 기록. 이 기기에만 남는다.
 class Recent {
-  Recent(this.server, this.code, this.at, this.people, [DateTime? until]) : until = until ?? at.add(keep);
+  Recent(this.server, this.code, this.at, this.people, [DateTime? until, this.ids = const []]) : until = until ?? at.add(keep);
   Recent.fromJson(Map j)
     : server = j['server'] as String,
       code = j['code'] as String,
       at = DateTime.fromMillisecondsSinceEpoch(j['at'] as int),
       until = DateTime.fromMillisecondsSinceEpoch(j['until'] as int? ?? (j['at'] as int) + keep.inMilliseconds),
-      people = [for (final p in j['people'] as List) (name: p['name'] as String, pic: p['pic'] as String?)];
+      people = [for (final p in j['people'] as List) (name: p['name'] as String, pic: p['pic'] as String?)],
+      ids = [...?(j['ids'] as List?)?.cast<String>()];
   final String server, code;
   final DateTime at;
 
@@ -40,6 +41,10 @@ class Recent {
   /// 사진이 서버에서 지워지는 때. 친구가 열면 늦춰지므로 서버에 물어 고친다.
   DateTime until;
   final List<({String name, String? pic})> people;
+
+  /// 같이한 친구들의 아이디. 예전 기록에는 없다.
+  final List<String> ids;
+  bool withFriend(Friend f) => ids.isEmpty ? people.any((p) => p.name == f.name) : ids.contains(f.id);
   Map toJson() => {
     'server': server,
     'code': code,
@@ -48,6 +53,7 @@ class Recent {
     'people': [
       for (final p in people) {'name': p.name, 'pic': p.pic},
     ],
+    'ids': ids,
   };
 }
 
@@ -65,6 +71,9 @@ class Account extends ChangeNotifier {
 
   /// 홈에서 사진을 또렷하게 보일지. 옆 사람이 볼 수 있어 처음에는 가린다.
   bool showPhotos = false;
+
+  /// 친구가 보낸 이모지를 볼지, 받을 때 울릴지, 꺼내는 법을 이미 아는지
+  bool hearReacts = true, buzzReacts = false, knowsReacts = false;
 
   /// 서버가 알려 주는 한마디 ("요청을 보냈어요" 같은 것)
   final said = StreamController<String>.broadcast();
@@ -85,6 +94,9 @@ class Account extends ChangeNotifier {
     name = p.getString('name') ?? '';
     pic = p.getString('pic');
     showPhotos = p.getBool('showPhotos') ?? false;
+    hearReacts = p.getBool('hearReacts') ?? true;
+    buzzReacts = p.getBool('buzzReacts') ?? false;
+    knowsReacts = p.getBool('knowsReacts') ?? false;
     try {
       recents = [for (final r in jsonDecode(p.getString('recents') ?? '[]') as List) Recent.fromJson(r as Map)];
     } catch (_) {
@@ -99,6 +111,17 @@ class Account extends ChangeNotifier {
   void togglePhotos() {
     showPhotos = !showPhotos;
     _prefs?.setBool('showPhotos', showPhotos);
+    notifyListeners();
+  }
+
+  void setReacts({bool? hear, bool? buzz, bool? knows}) {
+    hearReacts = hear ?? hearReacts;
+    buzzReacts = buzz ?? buzzReacts;
+    knowsReacts = knows ?? knowsReacts;
+    _prefs
+      ?..setBool('hearReacts', hearReacts)
+      ..setBool('buzzReacts', buzzReacts)
+      ..setBool('knowsReacts', knowsReacts);
     notifyListeners();
   }
 

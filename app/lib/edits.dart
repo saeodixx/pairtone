@@ -87,6 +87,18 @@ const faces = <String, List<Adjust>>{
 
 final everything = [...adjusts, ...skins, for (final g in faces.values) ...g];
 
+final _faceKeys = {
+  for (final a in skins) a.key,
+  for (final g in faces.values)
+    for (final a in g) a.key,
+};
+
+/// 얼굴 보정(피부, 얼굴, 터치)인지. 친구와 같이 있을 때는 이것만 만질 수 있다.
+bool isFace(String key) => _faceKeys.contains(key) || isTouch(key);
+
+/// 친구에게 보내는 이모지. server/schema.js의 REACTS와 같아야 한다.
+const reacts = ['😱', '🤮', '🤣', '🤨', '😭', '🫠'];
+
 /// AI 보정이 각 효과를 얼마나 쓰는지. light, color, hair, detail은 AI에서만 쓴다.
 const ais = <String, (String name, String icon, String about, Map<String, double> fx)>{
   'all': (

@@ -6,12 +6,13 @@ import crypto from 'node:crypto';
 import dgram from 'node:dgram';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { defaults, clean, cleanFace, TOUCH, MAX_TOUCHES } from './schema.js';
+import { defaults, clean, cleanFace, TOUCH, MAX_TOUCHES, REACTS } from './schema.js';
 import { createPeople, USER } from './people.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const MAX_UPLOAD = 100 * 1024 * 1024;
 const MAX_PIC = 600 * 1024;
+const REACT_GAP = 250; // 이모지를 이보다 자주 보내면 버린다 (ms)
 const ROOM = /^[a-z0-9]{8}$/;
 export const KEEP = 7 * 24 * 3600 * 1000; // 이만큼 아무도 안 연 방은 사진까지 지운다
 const newId = () => Array.from(crypto.randomBytes(8), b => 'abcdefghjkmnpqrstuvwxyz234567890'[b % 32]).join('');
@@ -191,12 +192,15 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), lan = false } = {
     ws.alive = true;
     ws.on('pong', () => { ws.alive = true; });
     ws.on('error', () => {});
-    let me = null;
+    let me = null, reacted = 0;
     ws.on('message', raw => {
       let m; try { m = JSON.parse(raw); } catch { return; }
       if (!m || typeof m !== 'object') return;
       if (m.t === 'hello' && !me) {
         const u = m.token ? people.find(m.token) : null;
+        // 끊겼다 다시 붙은 사람의 예전 접속이 남아 있으면 친구처럼 보인다. 바로 내보낸다
+        ws.key = typeof m.key === 'string' && m.key.length >= 8 ? m.key.slice(0, 40) : null;
+        if (ws.key) for (const [o, who] of r.clients) if (o.key === ws.key) { r.clients.delete(o); cast(r, { t: 'leave', id: who.id }); o.terminate(); }
         me = { id: newId(), name: u?.name ?? (String(m.name || '').trim().slice(0, 16) || '친구'), user: u?.id ?? null, pic: u?.pic ?? null };
         r.clients.set(ws, me);
         saveNow(r); // 열기만 해도 7일이 다시 시작된다
@@ -227,13 +231,18 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), lan = false } = {
       } else if (m.t === 'cursor') {
         const ok = Number.isFinite(m.x) && Number.isFinite(m.y);
         cast(r, { t: 'cursor', by: me.id, x: ok ? m.x : null, y: ok ? m.y : null }, ws);
+      } else if (m.t === 'react') {
+        // 보내고 마는 것이라 저장하지 않는다. 틀린 것은 간격 계산에도 넣지 않는다
+        const spot = v => Number.isFinite(v) && v >= 0 && v <= 1;
+        if (!REACTS.includes(m.e) || !spot(m.x) || !spot(m.y) || Date.now() - reacted < REACT_GAP) return;
+        reacted = Date.now();
+        cast(r, { t: 'react', by: me.id, e: m.e, x: m.x, y: m.y }, ws);
       } else if (m.t === 'hold') {
         cast(r, { t: 'hold', by: me.id, key: typeof m.key === 'string' ? m.key.slice(0, 20) : null }, ws);
       }
     });
     ws.on('close', () => {
-      if (!me) return;
-      r.clients.delete(ws);
+      if (!r.clients.delete(ws)) return;
       cast(r, { t: 'leave', id: me.id });
       if (!r.clients.size) { saveNow(r); rooms.delete(r.id); }
     });

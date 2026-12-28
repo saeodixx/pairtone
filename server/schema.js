@@ -25,6 +25,9 @@ export const MAX_TOUCHES = 300;
 const TOOLS = ['push', 'heal', 'soft', 'light', 'shade', 'white', 'matte', 'crisp', 'erase', 'back'];
 const MAX_POINTS = 64;
 
+// 친구에게 보내는 이모지. 앱의 reacts와 같아야 한다.
+export const REACTS = ['😱', '🤮', '🤣', '🤨', '😭', '🫠'];
+
 export const FULL_CROP = { x: 0, y: 0, w: 1, h: 1 };
 export const defaults = () => ({
   ...Object.fromEntries(ADJUST_KEYS.map(k => [k, 0])),

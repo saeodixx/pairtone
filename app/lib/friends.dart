@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'account.dart';
+import 'album.dart';
 import 'home.dart';
 import 'main.dart';
 import 'render.dart';
@@ -44,24 +45,7 @@ class _FriendsState extends State<Friends> {
     if (mounted) setState(() => _busy = false);
   }
 
-  Future<void> _more(Friend f) => showPanel<void>(
-    context,
-    f.name,
-    (c) => [
-      Text('아이디 ${f.id}', style: const TextStyle(fontSize: 15, color: dim)),
-      const SizedBox(height: 18),
-      Pill(
-        '친구 끊기',
-        () {
-          account.remove(f.id);
-          Navigator.pop(c);
-        },
-        strong: false,
-        height: 54,
-        wide: true,
-      ),
-    ],
-  );
+  void _more(Friend f) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => FriendPage(account, f)));
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(

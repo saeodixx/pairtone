@@ -25,7 +25,11 @@ abstract final class Ic {
       split = 'M9 7l-5 5 5 5M15 7l5 5-5 5',
       save = 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
       photo = 'M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 17M14.5 9.5h.01',
-      check = 'M5 12.5l4.5 4.5L19 7.5';
+      check = 'M5 12.5l4.5 4.5L19 7.5',
+      history = 'M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5M12 8v4.500l3 1.800',
+      tune = 'M4 8h9M17 8h3M4 16h3M11 16h9M13 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 16a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+      send = 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7',
+      right = 'M9 5l7 7-7 7';
 }
 
 class Ico extends StatelessWidget {
@@ -151,6 +155,7 @@ class Avatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final edge = ring == null ? 0.0 : math.max(2.0, size * .06);
     const blank = CustomPaint(painter: _Someone());
+    final dot = math.max(13.0, size * .19), corner = math.max(0.0, size * .146 - dot / 2); // 사진이 커도 점이 테두리에 걸치게
     return Semantics(
       label: label,
       image: true,
@@ -183,11 +188,12 @@ class Avatar extends StatelessWidget {
               ),
             ),
             if (live)
-              Align(
-                alignment: Alignment.bottomRight,
+              Positioned(
+                right: corner,
+                bottom: corner,
                 child: Container(
-                  width: 13,
-                  height: 13,
+                  width: dot,
+                  height: dot,
                   decoration: BoxDecoration(
                     color: ink,
                     shape: BoxShape.circle,
@@ -263,6 +269,86 @@ Future<T?> showPanel<T>(BuildContext context, String title, List<Widget> Functio
     ),
   ),
 );
+
+/// 뒤로 가기와 제목이 있는 화면
+class SubPage extends StatelessWidget {
+  const SubPage(this.title, {super.key, required this.child, this.close = false});
+  final String title;
+  final Widget child;
+  final bool close;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Column(
+            children: [
+              SizedBox(
+                height: 60,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 4),
+                    IcoButton(close ? Ic.close : Ic.back, close ? '닫기' : '뒤로', () => Navigator.pop(context)),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                ),
+              ),
+              Expanded(child: child),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 사진 위에 잠깐 뜨는 소식
+class Notice extends StatelessWidget {
+  const Notice({super.key, this.url, this.ring, required this.name, required this.title, required this.body, this.action});
+  final Uri? url;
+  final Color? ring;
+  final String name, title, body;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Container(
+      constraints: const BoxConstraints(maxWidth: 440),
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+      decoration: BoxDecoration(color: const Color(0xf51c1c1e), borderRadius: BorderRadius.circular(24)),
+      child: Row(
+        children: [
+          ExcludeSemantics(
+            child: Avatar(url: url, size: 46, ring: ring, label: name),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(body, style: const TextStyle(fontSize: 14, height: 1.35, color: dim)),
+              ],
+            ),
+          ),
+          if (action != null) ...[const SizedBox(width: 8), action!],
+        ],
+      ),
+    ),
+  );
+}
 
 class Field extends StatelessWidget {
   const Field(

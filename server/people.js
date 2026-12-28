@@ -66,7 +66,8 @@ export function createPeople(dataDir) {
       if (!f || !u.friends.includes(f.id) || !/^[a-z0-9]{8}$/.test(m.room)) return;
       f.calls = [{ from: u.id, room: m.room, at: Date.now() }, ...f.calls.filter(c => c.from !== u.id)];
       push(f);
-      return online.has(f.id) ? `${f.name}님을 불렀어요.` : `${f.name}님이 앱을 켜면 바로 보여요.`;
+      // 접속 중이면 앱의 대기 카드가 이미 알려 준다
+      if (!online.has(f.id)) return `${f.name}님이 앱을 켜면 바로 보여요.`;
     },
     done(u, m) { u.calls = u.calls.filter(c => c.room !== m.room); push(u); },
   };

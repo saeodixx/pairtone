@@ -59,6 +59,37 @@ const friendColors = [ui.Color(0xffff5b2e), ui.Color(0xff3d6bff), ui.Color(0xfff
 /// 얼굴을 찾았는지
 enum FaceState { looking, found, none }
 
+/// 친구가 드나든 소식. here는 내가 들어왔을 때 이미 있던 친구
+enum News { came, here, left }
+
+/// 사진 위 한 곳에 잠깐 뜨는 이모지. at은 자르기 전 사진 기준 0..1
+class Reaction {
+  Reaction(this.by, this.emoji, this.at);
+  final Person by;
+  final String emoji;
+  final ui.Offset at;
+}
+
+/// 보정 기록 한 줄. after는 그때의 보정 전체라서 그대로 돌아갈 수 있다.
+class Step {
+  Step(this.keys, this.after, {this.who, this.mine = false, this.label}) : at = DateTime.now();
+  final Set<String> keys;
+  final Edits after;
+  final Person? who;
+  final bool mine;
+  final String? label; // 보정이 아닌 줄의 이름
+  final DateTime at;
+
+  static String kind(String key) => isTouch(key)
+      ? 'touch'
+      : key == 'filterAmt'
+      ? 'filter'
+      : key == 'aiAmt'
+      ? 'ai'
+      : key;
+  Set<String> get kinds => {for (final k in keys) kind(k)};
+}
+
 typedef _Undo = ({Map<String, Object> before, Map<String, Object> after});
 
 class Room extends ChangeNotifier {
@@ -68,6 +99,9 @@ class Room extends ChangeNotifier {
   final Uri server;
   final String code, name;
   final String? token;
+
+  /// 끊겼다 다시 붙을 때 서버가 내 예전 접속을 알아보는 열쇠. 남에게는 알리지 않는다.
+  final _key = [for (var i = 0; i < 4; i++) math.Random.secure().nextInt(1 << 32).toRadixString(36)].join();
 
   /// 사진에서 얼굴 윤곽을 찾는 함수. 테스트에서는 바꿔 끼운다.
   final Future<List<double>> Function(ui.Image)? finder;
@@ -79,6 +113,24 @@ class Room extends ChangeNotifier {
 
   /// 커서만 움직일 때 화면 전체를 다시 그리지 않기 위한 신호
   final cursors = ValueNotifier(0);
+
+  /// 마지막으로 들어오거나 나간 친구
+  final news = ValueNotifier<({News kind, Person who})?>(null);
+
+  /// 지금 사진 위에 떠 있는 이모지
+  final reactions = ValueNotifier<List<Reaction>>(const []);
+  final _fading = <Timer>{};
+  DateTime? _reacted;
+
+  /// 이 방에서 친구의 이모지를 볼지
+  bool hear = true;
+
+  /// 이 방에 들어온 뒤의 보정 기록. 오래된 것이 앞이다.
+  final log = <Step>[];
+  bool _wasTogether = false, _entered = false;
+
+  /// 친구와 같이 있는지. 연결이 끊긴 동안에는 끊기기 직전을 따른다.
+  bool get together => online ? people.isNotEmpty : _wasTogether;
   Person? me;
   bool online = false;
   Map? photo;
@@ -102,8 +154,10 @@ class Room extends ChangeNotifier {
   final _undo = <_Undo>[], _redo = <_Undo>[];
   ui.Offset? _cursor;
 
-  bool get canUndo => _undo.isNotEmpty;
-  bool get canRedo => _redo.isNotEmpty;
+  /// 자르기·색·필터는 되돌리기도 혼자일 때만 된다
+  bool _allowed(_Undo u) => !together || u.before.keys.every(isFace);
+  bool get canUndo => _undo.isNotEmpty && _allowed(_undo.last);
+  bool get canRedo => _redo.isNotEmpty && _allowed(_redo.last);
   String get invite => server.resolve('/r/$code').toString();
   String get fileName => (photo?['name'] as String? ?? 'photo').replaceFirst(RegExp(r'\.[^.]*$'), '');
 
@@ -116,7 +170,7 @@ class Room extends ChangeNotifier {
         return;
       }
       _ws = ws..pingInterval = const Duration(seconds: 15);
-      ws.add(jsonEncode({'t': 'hello', 'name': name, 'token': ?token}));
+      ws.add(jsonEncode({'t': 'hello', 'name': name, 'token': ?token, 'key': _key}));
       ws.listen((d) => _onMessage(jsonDecode(d as String) as Map), onDone: () => _lost(ws), onError: (_) {});
     } catch (_) {
       _lost(null);
@@ -126,6 +180,7 @@ class Room extends ChangeNotifier {
   void _lost(WebSocket? ws) {
     if (_closed || (ws != null && ws != _ws)) return;
     _ws = null;
+    if (online) _wasTogether = people.isNotEmpty;
     online = false;
     people.clear();
     _retry?.cancel();
@@ -158,13 +213,19 @@ class Room extends ChangeNotifier {
         if (same) {
           edits = Edits.fromJson(m['edits'] as Map);
           if (mine.isNotEmpty) _apply(mine);
+          final missed = log.isEmpty ? const <String, Object>{} : _diff(edits, log.last.after);
+          if (missed.isNotEmpty) _note(missed.keys, label: '끊긴 동안 바뀐 보정');
         } else {
-          _setPhoto(m['photo'] as Map?, m['edits'] as Map);
+          _setPhoto(m['photo'] as Map?, m['edits'] as Map, '들어왔을 때');
         }
+        if (!_entered && people.isNotEmpty) news.value = (kind: News.here, who: people.values.first);
+        _entered = true;
       case 'photo':
-        _setPhoto(m['photo'] as Map, m['edits'] as Map);
+        _setPhoto(m['photo'] as Map, m['edits'] as Map, '사진 올리기');
       case 'join':
-        _enter(Person(m['who'] as Map));
+        final p = Person(m['who'] as Map);
+        _enter(p);
+        news.value = (kind: News.came, who: p);
       case 'face':
         final f = _floats(m['face']);
         if (m['photo'] != photo?['id'] || f.isEmpty) return;
@@ -172,15 +233,24 @@ class Room extends ChangeNotifier {
         if (image != null) _prepare(f);
         return;
       case 'leave':
-        people.remove(m['id']);
+        final gone = people.remove(m['id']);
         cursors.value++;
+        if (gone != null) news.value = (kind: News.left, who: gone);
       case 'ack':
         _pending.removeWhere((_, n) => n == m['n']);
         return;
       case 'set':
+        final fresh = <String>[];
         (m['patch'] as Map).forEach((k, v) {
-          if (!_pending.containsKey(k) && !_queued.contains(k)) edits.set(k as String, v);
+          if (_pending.containsKey(k) || _queued.contains(k)) return;
+          edits.set(k as String, v);
+          fresh.add(k);
         });
+        if (fresh.isNotEmpty) _note(fresh, who: who);
+      case 'react':
+        final e = m['e'];
+        if (hear && who != null && reacts.contains(e)) _show(Reaction(who, e as String, ui.Offset((m['x'] as num).toDouble(), (m['y'] as num).toDouble())));
+        return;
       case 'cursor':
         who?.cursor = m['x'] == null ? null : ui.Offset((m['x'] as num).toDouble(), (m['y'] as num).toDouble());
         cursors.value++;
@@ -229,9 +299,11 @@ class Room extends ChangeNotifier {
     }
   }
 
-  void _setPhoto(Map? p, Map e) {
+  void _setPhoto(Map? p, Map e, String label) {
     photo = p;
     edits = Edits.fromJson(e);
+    log.clear();
+    if (p != null) _note(const [], label: label);
     _pending.clear();
     _queued.clear();
     _undo.clear();
@@ -360,6 +432,7 @@ class Room extends ChangeNotifier {
     _undo.add((before: b, after: {for (final k in b.keys) k: edits.get(k)}));
     if (_undo.length > 100) _undo.removeAt(0);
     _redo.clear();
+    _note(b.keys, who: me, mine: true);
     notifyListeners();
   }
 
@@ -371,19 +444,79 @@ class Room extends ChangeNotifier {
 
   void undo() {
     commit();
-    if (_undo.isEmpty) return;
+    if (!canUndo) return;
     final u = _undo.removeLast();
     _redo.add(u);
     _apply(u.before);
+    _note(u.before.keys, who: me, mine: true);
     notifyListeners();
   }
 
   void redo() {
-    if (_redo.isEmpty) return;
+    if (!canRedo) return;
     final u = _redo.removeLast();
     _undo.add(u);
     _apply(u.after);
+    _note(u.after.keys, who: me, mine: true);
     notifyListeners();
+  }
+
+  /// [to]로 만들려면 [from]에서 바꿔야 하는 값
+  static Map<String, Object> _diff(Edits from, Edits to) => {
+    for (final k in {...to.values.keys, 'filter', 'filterAmt', 'ai', 'aiAmt', 'geo', ...from.touches.keys, ...to.touches.keys})
+      if (jsonEncode(from.get(k)) != jsonEncode(to.get(k))) k: to.get(k),
+  };
+
+  /// 기록에 남긴다. 같은 사람이 같은 것을 이어서 만지면 한 줄로 합친다.
+  void _note(Iterable<String> keys, {Person? who, bool mine = false, String? label}) {
+    var step = Step({...keys}, edits.copy(), who: who, mine: mine, label: label);
+    final last = log.lastOrNull;
+    if (last != null && label == null && last.label == null && last.mine == mine && last.who?.id == who?.id && setEquals(last.kinds, step.kinds)) {
+      log.removeLast();
+      step = Step({...last.keys, ...keys}, step.after, who: who, mine: mine);
+    }
+    log.add(step);
+    if (log.length > 60) log.removeAt(0);
+  }
+
+  /// [s]로 돌아갈 때 바뀌는 값. 같이 있을 때는 얼굴 보정만 돌아간다.
+  Map<String, Object> _back(Step s) => _diff(edits, s.after)..removeWhere((k, _) => together && !isFace(k));
+  bool canRewind(Step s) => _back(s).isNotEmpty;
+
+  /// 기록의 그때로 돌아간다. 보통 보정처럼 친구에게 전해지고 되돌리기도 된다.
+  void rewind(Step s) {
+    commit();
+    final patch = _back(s);
+    if (patch.isEmpty) return;
+    _undo.add((before: {for (final k in patch.keys) k: edits.get(k)}, after: patch));
+    _redo.clear();
+    _apply(patch);
+    _note(patch.keys, who: me, mine: true, label: '기록으로 돌아가기');
+    notifyListeners();
+  }
+
+  /// 사진 위 한 곳에 이모지를 띄운다. 너무 잦거나 혼자면 보내지 않고 false
+  bool react(String emoji, ui.Offset at) {
+    final now = DateTime.now();
+    if (!online || people.isEmpty || (_reacted != null && now.difference(_reacted!).inMilliseconds < 400)) return false;
+    _reacted = now;
+    at = ui.Offset(at.dx.clamp(0.0, 1.0), at.dy.clamp(0.0, 1.0));
+    _send({'t': 'react', 'e': emoji, 'x': at.dx, 'y': at.dy});
+    _show(Reaction(me!, emoji, at));
+    return true;
+  }
+
+  void _show(Reaction r) {
+    reactions.value = [...reactions.value, r];
+    late final Timer t;
+    t = Timer(const Duration(milliseconds: 2500), () {
+      _fading.remove(t);
+      reactions.value = [
+        for (final o in reactions.value)
+          if (!identical(o, r)) o,
+      ];
+    });
+    _fading.add(t);
   }
 
   void _apply(Map<String, Object> patch) {
@@ -432,7 +565,12 @@ class Room extends ChangeNotifier {
     _ws?.close();
     image?.dispose();
     fx?.dispose();
+    for (final t in _fading) {
+      t.cancel();
+    }
     cursors.dispose();
+    news.dispose();
+    reactions.dispose();
     super.dispose();
   }
 }

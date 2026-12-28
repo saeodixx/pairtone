@@ -7,6 +7,7 @@ import 'package:path_drawing/path_drawing.dart';
 import 'cursor.dart';
 import 'edits.dart';
 import 'main.dart';
+import 'react.dart';
 import 'render.dart';
 import 'retouch.dart';
 import 'room.dart';
@@ -27,6 +28,7 @@ class Stage extends StatefulWidget {
     this.brush,
     this.showBrush = false,
     this.onFull,
+    this.onSpot,
   });
   final Room room;
   final Renderer renderer;
@@ -47,6 +49,9 @@ class Stage extends StatefulWidget {
 
   /// 획이 한도까지 찼을 때
   final VoidCallback? onFull;
+
+  /// 있으면 붓은 쉬고, 톡 누른 자리(자르기 전 사진 기준 0..1)를 알려 준다
+  final void Function(Offset)? onSpot;
   @override
   State<Stage> createState() => _StageState();
 }
@@ -65,6 +70,10 @@ class _StageState extends State<Stage> {
   Offset? _down;
   List<(String, Touch)> _stroke = [];
   bool _drew = false;
+
+  // 이모지: 움직이지 않고 뗀 한 손가락만 누른 것으로 친다
+  final _taps = <int>{};
+  Offset? _spot;
 
   Room get room => widget.room;
   Geo get geo => room.edits.geo;
@@ -85,9 +94,27 @@ class _StageState extends State<Stage> {
     super.dispose();
   }
 
-  void _cursor(Offset local, Size size) {
+  Offset _place(Offset local, Size size) {
     final s = shown;
-    room.cursor(Offset(s.left + local.dx / size.width * s.width, s.top + local.dy / size.height * s.height));
+    return Offset(s.left + local.dx / size.width * s.width, s.top + local.dy / size.height * s.height);
+  }
+
+  void _cursor(Offset local, Size size) => room.cursor(_place(local, size));
+
+  void _spotDown(PointerDownEvent e) {
+    _taps.add(e.pointer);
+    _spot = _taps.length == 1 ? e.localPosition : null;
+  }
+
+  void _spotMove(PointerMoveEvent e) {
+    if (_spot != null && (e.localPosition - _spot!).distance * _view.value.getMaxScaleOnAxis() > 14) _spot = null;
+  }
+
+  void _spotUp(PointerEvent e, Size size) {
+    _taps.remove(e.pointer);
+    final at = _spot;
+    _spot = null;
+    if (at != null) widget.onSpot?.call(_place(at, size));
   }
 
   /// 붓 반지름(화면 px). 확대하면 사진에서는 그만큼 작아진다.
@@ -258,18 +285,23 @@ class _StageState extends State<Stage> {
                     onPointerHover: (e) => _cursor(e.localPosition, size),
                     onPointerDown: (e) {
                       _cursor(e.localPosition, size);
+                      if (widget.onSpot != null) _spotDown(e);
                       if (widget.brush != null) _touchDown(e, size);
                     },
                     onPointerMove: (e) {
                       _cursor(e.localPosition, size);
+                      _spotMove(e);
                       if (widget.brush != null) _touchMove(e, size);
                     },
                     onPointerUp: (e) {
                       room.cursor(null);
+                      _spotUp(e, size);
                       _touchUp(e, size); // 긋는 사이에 탭이 바뀌었어도 마무리한다
                     },
                     onPointerCancel: (e) {
                       room.cursor(null);
+                      _taps.remove(e.pointer);
+                      _spot = null;
                       _fingers.remove(e.pointer);
                       _touchCancel();
                     },
@@ -308,6 +340,11 @@ class _StageState extends State<Stage> {
                         Positioned.fill(
                           child: IgnorePointer(
                             child: ListenableBuilder(listenable: Listenable.merge([room.cursors, _view]), builder: (_, _) => _people(size)),
+                          ),
+                        ),
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: ListenableBuilder(listenable: Listenable.merge([room.reactions, _view]), builder: (_, _) => _marks(size)),
                           ),
                         ),
                       ],
@@ -352,6 +389,24 @@ class _StageState extends State<Stage> {
       ),
     ),
   );
+
+  /// 이모지는 확대해도 크기가 그대로고, 가운데가 누른 자리에 온다
+  Widget _marks(Size size) {
+    final s = shown, k = 1 / _view.value.getMaxScaleOnAxis();
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        for (final r in room.reactions.value)
+          if (s.inflate(.001).contains(r.at))
+            Positioned(
+              key: ObjectKey(r),
+              left: (r.at.dx - s.left) / s.width * size.width - ReactMark.size / 2,
+              top: (r.at.dy - s.top) / s.height * size.height - ReactMark.size / 2,
+              child: Transform.scale(scale: k, child: ReactMark(r.emoji)),
+            ),
+      ],
+    );
+  }
 
   Widget _people(Size size) {
     final s = shown, k = 1 / _view.value.getMaxScaleOnAxis();

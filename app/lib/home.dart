@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
 import 'account.dart';
+import 'album.dart';
 import 'cursor.dart';
 import 'editor.dart';
 import 'friends.dart';
@@ -14,16 +14,25 @@ import 'room.dart';
 import 'ui.dart';
 
 /// 보정 방을 열고, 나오거나 앱이 뒤로 갈 때 홈에 남길 기록을 만든다.
-Future<void> openRoom(BuildContext context, Account account, Uri server, String code, {bool pick = false}) async {
+Future<void> openRoom(BuildContext context, Account account, Uri server, String code, {bool pick = false, bool save = false, Friend? called}) async {
   final room = Room(server, code, account.name, token: account.token, finder: findFace);
   account.answered(code);
   FocusManager.instance.primaryFocus?.unfocus();
   Future<void> note() async {
     try {
       if (room.image == null) return;
-      final before = account.recents.where((r) => r.code == code).firstOrNull?.people ?? const [];
+      final old = account.recents.where((r) => r.code == code).firstOrNull, before = old?.people ?? const [];
       final met = [for (final p in room.met.values) (name: p.name, pic: p.pic)];
-      final now = Recent('$server', code, DateTime.now(), [...met, ...before.where((b) => !met.any((m) => m.name == b.name))]);
+      final now = Recent(
+        '$server',
+        code,
+        DateTime.now(),
+        [...met, ...before.where((b) => !met.any((m) => m.name == b.name))],
+        null,
+        [
+          ...{for (final p in room.met.values) ?p.user, ...?old?.ids},
+        ],
+      );
       await account.remember(now, await thumbnail(room.image!, room.edits, fx: room.fx));
     } catch (e) {
       debugPrint('기록을 남기지 못함: $e');
@@ -32,7 +41,12 @@ Future<void> openRoom(BuildContext context, Account account, Uri server, String 
 
   // 보정하다 앱을 바로 꺼도 홈에 남게, 화면에서 벗어나는 순간에도 적어 둔다
   final away = AppLifecycleListener(onInactive: note);
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => Editor(room, account, pick: pick)));
+  await Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => Editor(room, account, pick: pick, save: save, called: called),
+    ),
+  );
   away.dispose();
   await note();
   // 화면이 닫히는 동안에는 아직 사진을 그리고 있다
@@ -44,7 +58,7 @@ Future<void> newRoom(BuildContext context, Account account, {Friend? friend}) as
   try {
     final code = await createRoom(account.server!);
     if (friend != null) account.call(friend.id, code);
-    if (context.mounted) await openRoom(context, account, account.server!, code, pick: true);
+    if (context.mounted) await openRoom(context, account, account.server!, code, pick: true, called: friend);
   } on ServerException catch (e) {
     if (context.mounted) say(context, e.message);
   }
@@ -174,35 +188,6 @@ class _HomeState extends State<Home> {
     );
   }
 
-  /// 가릴 때는 아주 작게 읽어 뭉갠다. 색만 남고 누구인지는 알 수 없다.
-  Widget _photo(Recent r) {
-    final f = account.thumb(r), show = account.showPhotos;
-    if (f == null) return const ColoredBox(color: panel);
-    final photo = Image.file(
-      f,
-      key: ValueKey(show),
-      fit: BoxFit.cover,
-      cacheWidth: show ? null : 6,
-      errorBuilder: (_, _, _) => const ColoredBox(color: panel),
-    );
-    return show
-        ? photo
-        : ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24, tileMode: TileMode.clamp),
-            child: photo,
-          );
-  }
-
-  /// 내일까지면 흰색으로 눈에 띄게
-  Widget _left(Recent r, double size) => Text(
-    vanishes(r.until),
-    maxLines: 1,
-    overflow: TextOverflow.ellipsis,
-    style: TextStyle(fontSize: size, color: daysLeft(r.until) <= 1 ? ink : dim),
-  );
-
-  Uri? _face(Recent r, String? pic) => pic == null ? null : account.picUrl(pic, Uri.parse(r.server));
-
   Widget _hero() {
     final r = account.recents.firstOrNull;
     return ClipRRect(
@@ -211,7 +196,7 @@ class _HomeState extends State<Home> {
         fit: StackFit.expand,
         children: [
           // 사진 크기가 화면 높이를 늘리지 않게 자리만 채운다
-          Positioned.fill(child: r != null ? _photo(r) : const _Still()),
+          Positioned.fill(child: r != null ? RecentPhoto(account, r) : const _Still()),
           if (r != null)
             Positioned(
               top: 10,
@@ -236,7 +221,7 @@ class _HomeState extends State<Home> {
                       children: [
                         Text('한 사진을 친구와 동시에', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
                         SizedBox(height: 3),
-                        Text('같이 보정한 사진은 여기에 모여요', style: TextStyle(fontSize: 14, color: dim)),
+                        Text('보정한 사진은 여기에 모여요', style: TextStyle(fontSize: 14, color: dim)),
                       ],
                     )
                   : Row(
@@ -244,7 +229,7 @@ class _HomeState extends State<Home> {
                         for (final p in r.people.take(2))
                           Padding(
                             padding: const EdgeInsets.only(right: 6),
-                            child: Avatar(url: _face(r, p.pic), size: 38, label: p.name),
+                            child: Avatar(url: recentPic(account, r, p.pic), size: 38, label: p.name),
                           ),
                         if (r.people.isNotEmpty) const SizedBox(width: 6),
                         Expanded(
@@ -259,7 +244,7 @@ class _HomeState extends State<Home> {
                               ),
                               const SizedBox(height: 2),
                               Text(ago(r.at), style: const TextStyle(fontSize: 14, color: dim)),
-                              _left(r, 14),
+                              LeftDays(r, 14),
                             ],
                           ),
                         ),
@@ -274,9 +259,19 @@ class _HomeState extends State<Home> {
   }
 
   List<Widget> _recent() => [
-    const Padding(
-      padding: EdgeInsets.fromLTRB(2, 20, 0, 12),
-      child: Text('같이 보정한 사진', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+    Padding(
+      padding: const EdgeInsets.fromLTRB(2, 12, 0, 4),
+      child: Row(
+        children: [
+          const Expanded(
+            child: Text('보정한 사진', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => Album(account))),
+            child: const Text('모두 보기', style: TextStyle(fontSize: 14, color: dim)),
+          ),
+        ],
+      ),
     ),
     SizedBox(
       height: 124 + MediaQuery.textScalerOf(context).scale(20),
@@ -286,40 +281,7 @@ class _HomeState extends State<Home> {
           for (final r in account.recents.skip(1))
             Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: Semantics(
-                button: true,
-                child: GestureDetector(
-                  onTap: () => _open(r),
-                  child: SizedBox(
-                    width: 114,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          height: 114,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(18),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                _photo(r),
-                                if (r.people.isNotEmpty)
-                                  Positioned(
-                                    left: 7,
-                                    bottom: 7,
-                                    child: Avatar(url: _face(r, r.people.first.pic), size: 28, ring: ground, label: r.people.first.name),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 7),
-                        _left(r, 13),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+              child: SizedBox(width: 114, child: RecentTile(account, r)),
             ),
         ],
       ),

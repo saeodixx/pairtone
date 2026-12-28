@@ -9,7 +9,7 @@ import { createApp } from '../server.js';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const room = 'abcd2345';
 
-async function client(base, name) {
+async function client(base, name, key) {
   const ws = new WebSocket(base.replace('http', 'ws') + '/ws/' + room), q = [], waits = [];
   ws.on('message', d => { q.push(JSON.parse(d)); waits.splice(0).forEach(f => f()); });
   await new Promise(r => ws.once('open', r));
@@ -23,7 +23,7 @@ async function client(base, name) {
       }
     },
   };
-  c.send({ t: 'hello', name });
+  c.send({ t: 'hello', name, key });
   c.hi = await c.next('welcome');
   return c;
 }
@@ -88,6 +88,25 @@ test('두 사람이 같은 사진을 실시간으로 보정', async t => {
   assert.deepEqual(Object.keys(c.hi.edits).filter(k => k.startsWith('t_')), [k1]);
 });
 
+test('이모지 반응: 틀린 것과 너무 잦은 것은 버리고, 맞는 것만 상대에게 전한다', async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-'));
+  const app = createApp({ dataDir });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  t.after(() => { app.wss.clients.forEach(c => c.terminate()); app.server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  assert.equal((await fetch(`${base}/api/rooms/${room}/photo`, { method: 'POST', body: PNG })).status, 200);
+  const a = await client(base, '가'), b = await client(base, '나');
+
+  // 틀린 것은 간격 계산에도 넣지 않는다. 넣으면 바로 뒤의 맞는 것까지 버려진다
+  for (const bad of [{ e: '🍅', x: .5, y: .5 }, { e: '😱', x: 2, y: .5 }, { e: '😱', x: .5 }, { e: '😱', x: '0', y: 0 }, { x: .5, y: .5 }]) a.send({ t: 'react', ...bad });
+  a.send({ t: 'react', e: '😱', x: .25, y: 1, junk: 1 });
+  a.send({ t: 'react', e: '🤣', x: .1, y: .1 }); // 너무 빨리 또 보냄
+  assert.deepEqual(await b.next('react'), { t: 'react', by: a.hi.me.id, e: '😱', x: .25, y: 1 });
+  await new Promise(r => setTimeout(r, 300));
+  a.send({ t: 'react', e: '🫠', x: 0, y: 0 });
+  assert.equal((await b.next('react')).e, '🫠');
+});
+
 test('7일 동안 아무도 안 연 방만 지운다', async t => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-')), DAY = 24 * 3600 * 1000;
   const app = createApp({ dataDir });
@@ -120,4 +139,23 @@ test('7일 동안 아무도 안 연 방만 지운다', async t => {
   assert.ok((await left([room]))[room] > 6.99 * DAY);
   on.ws.close();
   assert.equal((await fetch(base + '/api/rooms/left', { method: 'POST', body: '{' })).status, 400);
+});
+
+test('끊겼다 다시 붙으면 예전 접속은 바로 정리한다', async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-'));
+  const app = createApp({ dataDir });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  t.after(() => { app.wss.clients.forEach(c => c.terminate()); app.server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+
+  const old = await client(base, '가', 'key-of-a'), b = await client(base, '나', 'key-of-b');
+  const again = await client(base, '가', 'key-of-a');
+  assert.deepEqual(again.hi.people.map(p => p.name), ['나'], '내 예전 접속이 친구로 보이지 않는다');
+  assert.equal((await b.next('leave')).id, old.hi.me.id);
+  const { who } = await b.next('join');
+  assert.equal(who.id, again.hi.me.id);
+  assert.ok(!('key' in who), '열쇠는 남에게 알리지 않는다');
+  const c = await client(base, '다');
+  assert.deepEqual(c.hi.people.map(p => p.name).sort(), ['가', '나']);
+  await assert.rejects(b.next('leave'), /timeout/, '나갔다는 말은 한 번만');
 });
