@@ -1,6 +1,4 @@
-// 친구 등록, 접속 표시, 부르기. 사람 정보는 data/people.json 한 파일에 둔다.
-import fs from 'node:fs';
-import path from 'node:path';
+// 친구 등록, 접속 표시, 부르기.
 import crypto from 'node:crypto';
 
 export const USER = /^[a-z0-9][a-z0-9._]{1,18}[a-z0-9_]$/;
@@ -8,20 +6,16 @@ const CALL_TTL = 12 * 3600 * 1000, MAX_LINKS = 500;
 const hash = t => crypto.createHash('sha256').update(String(t)).digest('hex');
 const cleanName = n => String(n ?? '').trim().slice(0, 16);
 
-export function createPeople(dataDir) {
-  const file = path.join(dataDir, 'people.json'), users = new Map(), online = new Map();
-  try {
-    for (const u of JSON.parse(fs.readFileSync(file, 'utf8'))) users.set(u.id, { ...u, calls: [] });
-  } catch (e) { if (e.code !== 'ENOENT') throw new Error('친구 목록 파일을 읽지 못했어요: ' + e.message); }
+export function createPeople(store) {
+  const users = new Map(), online = new Map();
 
   let timer = null;
   function saveNow() {
     clearTimeout(timer); timer = null;
-    fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(file + '.tmp', JSON.stringify([...users.values()].map(({ calls, ...u }) => u)));
-    fs.renameSync(file + '.tmp', file);
+    return store.savePeople([...users.values()].map(({ calls, ...u }) => u));
   }
-  const save = () => { timer ??= setTimeout(() => { try { saveNow(); } catch (e) { console.error('친구 목록 저장 실패:', e.message); } }, 300); };
+  const saveSoon = () => saveNow().catch(e => console.error('친구 목록 저장 실패:', e.message));
+  const save = () => { timer ??= setTimeout(saveSoon, 300); };
 
   const card = u => ({ id: u.id, name: u.name, pic: u.pic });
   const say = (u, m) => { for (const ws of online.get(u.id) ?? []) if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
@@ -73,22 +67,24 @@ export function createPeople(dataDir) {
   };
 
   return {
-    flush() { if (timer) saveNow(); },
+    load(list) { for (const u of list) users.set(u.id, { ...u, calls: [] }); },
+    flush() { if (timer) saveSoon(); },
     find: token => { const h = hash(token); for (const u of users.values()) if (u.key === h) return u; return null; },
     get: id => users.get(id),
     card,
     /// 새 아이디 등록. 이 기기만 아는 열쇠(token)를 한 번만 돌려준다.
-    create(id, name) {
+    async create(id, name) {
       id = String(id ?? '').trim().toLowerCase(); name = cleanName(name);
       if (!name) return { error: '이름을 적어 주세요.' };
       if (!USER.test(id)) return { error: '아이디는 영어 소문자, 숫자, 점, 밑줄로 3~20자예요.' };
       if (users.has(id)) return { error: '이미 쓰고 있는 아이디예요.' };
       const token = crypto.randomBytes(24).toString('hex');
       users.set(id, { id, name, pic: null, key: hash(token), friends: [], requests: [], calls: [], seen: Date.now() });
-      saveNow();
+      // 저장하지 못한 열쇠를 주면 서버가 다시 켜졌을 때 아무도 모르는 열쇠가 된다
+      try { await saveNow(); } catch (e) { users.delete(id); store.forget(id); throw e; }
       return { token };
     },
-    setPic(u, pic) { u.pic = pic; saveNow(); around(u); },
+    setPic(u, pic) { u.pic = pic; saveSoon(); around(u); },
     connect(ws) {
       ws.alive = true;
       ws.on('pong', () => { ws.alive = true; });

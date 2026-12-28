@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:path_drawing/path_drawing.dart';
 
 import 'main.dart';
+import 'room.dart';
 
 /// 24x24 선 그림
 abstract final class Ic {
@@ -408,3 +410,23 @@ class Field extends StatelessWidget {
 void say(BuildContext context, String m) => ScaffoldMessenger.of(context)
   ..hideCurrentSnackBar()
   ..showSnackBar(SnackBar(content: Text(m)));
+
+/// 무료 서버는 쉬다가 깨어나는 데 1분쯤 걸린다. 오래 걸리면 고장이 아니라고 알려 준다
+Future<T> waking<T>(BuildContext context, Future<T> work) async {
+  final bar = ScaffoldMessenger.of(context);
+  final slow = Timer(
+    const Duration(seconds: 4),
+    () => bar
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('쉬던 서버를 깨우는 중이에요. 1분쯤 걸려요.'), duration: wakeLimit)),
+  );
+  try {
+    return await work;
+  } finally {
+    if (slow.isActive) {
+      slow.cancel();
+    } else if (bar.mounted) {
+      bar.hideCurrentSnackBar();
+    }
+  }
+}

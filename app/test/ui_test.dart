@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
@@ -16,6 +17,7 @@ import 'package:photo_together/retouch.dart';
 import 'package:photo_together/room.dart';
 import 'package:photo_together/saved.dart';
 import 'package:photo_together/setup.dart';
+import 'package:photo_together/ui.dart';
 
 import 'face.dart';
 
@@ -53,6 +55,38 @@ void tell(Room room, News kind) {
 }
 
 void main() {
+  testWidgets('서버가 자고 있어 오래 걸리면 기다리라고 알리고, 끝나면 치운다', (t) async {
+    late BuildContext at;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (c) {
+              at = c;
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+    const text = '쉬던 서버를 깨우는 중이에요. 1분쯤 걸려요.';
+    final quick = Completer<int>(), a = waking(at, quick.future);
+    await t.pump(const Duration(seconds: 1));
+    quick.complete(1);
+    expect(await a, 1);
+    await t.pump(const Duration(seconds: 10));
+    expect(find.text(text), findsNothing, reason: '금방 끝나면 알리지 않는다');
+
+    final slow = Completer<int>(), b = waking(at, slow.future);
+    await t.pump(const Duration(seconds: 5));
+    await t.pump(const Duration(seconds: 50));
+    expect(find.text(text), findsOneWidget);
+    slow.completeError('x');
+    await expectLater(b, throwsA('x'));
+    await t.pumpAndSettle();
+    expect(find.text(text), findsNothing);
+  });
+
   // 아주 작은 화면, 보통 화면, 큰 글씨
   for (final (size, scale) in [(const Size(320, 568), 1.0), (const Size(360, 640), 1.3), (const Size(412, 915), 1.0), (const Size(834, 1112), 1.0)]) {
     final label = '${size.width.toInt()}x${size.height.toInt()} 글씨 $scale';

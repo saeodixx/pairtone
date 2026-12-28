@@ -56,7 +56,7 @@ Future<void> openRoom(BuildContext context, Account account, Uri server, String 
 /// 새 방을 만들어 사진 고르기로 바로 간다. [friend]가 있으면 그 친구를 부른다.
 Future<void> newRoom(BuildContext context, Account account, {Friend? friend}) async {
   try {
-    final code = await createRoom(account.server!);
+    final code = await waking(context, createRoom(account.server!));
     if (friend != null) account.call(friend.id, code);
     if (context.mounted) await openRoom(context, account, account.server!, code, pick: true, called: friend);
   } on ServerException catch (e) {

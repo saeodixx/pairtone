@@ -38,10 +38,13 @@ class ServerException implements Exception {
   return fallback != null && RegExp(r'^[a-z0-9]{8}$').hasMatch(code) ? (fallback, code) : null;
 }
 
+/// 쉬던 서버가 깨어나 답할 때까지 기다리는 시간
+const wakeLimit = Duration(seconds: 90);
+
 Future<String> createRoom(Uri server) async {
   final http = HttpClient()..connectionTimeout = const Duration(seconds: 6);
   try {
-    final res = await (await http.postUrl(server.resolve('/api/rooms'))).close().timeout(const Duration(seconds: 8));
+    final res = await (await http.postUrl(server.resolve('/api/rooms'))).close().timeout(wakeLimit);
     if (res.statusCode != 200) throw ServerException('서버가 방을 만들지 못했어요. (${res.statusCode})');
     return (jsonDecode(await utf8.decodeStream(res)) as Map)['id'] as String;
   } on ServerException {

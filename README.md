@@ -13,7 +13,7 @@
 - **원본 그대로 저장해요.** 보정한 사진을 원본 해상도로 받아요.
 - **안드로이드와 iOS**를 목표로 Flutter로 만들고 있어요.
 
-아직 개발 중이에요. 서버는 인터넷에 올리지 않아서, 지금은 직접 켜서 써요.
+아직 개발 중이에요. 서버는 내 컴퓨터에서 직접 켜거나, [무료로 인터넷에 올려서](#서버를-인터넷에-올리기) 써요.
 
 ## 기능
 
@@ -30,7 +30,8 @@
 ## 폴더
 
 - `app/` Flutter 앱
-- `server/` 실시간 서버(Node 20 이상). 사진과 친구 목록은 `server/data/`에 저장하고, 보관 기간은 `server.js`의 `KEEP`이에요.
+- `server/` 실시간 서버(Node 20 이상). 사진과 친구 목록은 `server/data/`나 Supabase에 저장하고, 보관 기간은 `server.js`의 `KEEP`이에요.
+- `render.yaml` 서버를 Render에 올리는 설정
 - `logo/` 로고
 
 ## 실행
@@ -46,9 +47,34 @@ cd server; npm install; npm start
 cd app; flutter build apk --release --target-platform android-arm64
 ```
 
-서버를 인터넷에 올린 뒤에는 `--dart-define=SERVER=https://주소`를 붙이면 앱이 주소를 묻지 않아요.
-
 테스트는 `server`에서 `npm test`, `app`에서 `flutter test`예요. `dev`나 `main`으로 PR을 올리면 깃허브 액션이 테스트와 안드로이드 빌드를 자동으로 돌려요.
+
+## 서버를 인터넷에 올리기
+
+두 곳을 무료로 써요. **Render**는 서버를 켜 두고, **Supabase**는 사진과 친구 목록을 보관해요. Render 무료 서버는 쉴 때 파일이 지워져서 보관할 곳이 따로 있어야 해요.
+
+1. [Supabase](https://supabase.com)에서 새 프로젝트를 만들어요. 지역은 Singapore로 골라요. Render 서버와 가까워야 빨라요.
+2. 왼쪽 SQL Editor에 [`server/supabase.sql`](server/supabase.sql)을 통째로 붙여넣고 Run을 눌러요.
+3. Settings > API Keys에서 `sb_secret_`으로 시작하는 열쇠를, 프로젝트 화면에서 `https://….supabase.co` 주소를 확인해요.
+4. [Render](https://render.com)에서 New > Blueprint를 누르고 이 저장소와 `render.yaml`이 있는 브랜치를 골라요. `SUPABASE_URL`과 `SUPABASE_SECRET_KEY`를 물으면 3번 값을 넣어요.
+5. 켜지면 나오는 `https://….onrender.com` 주소를 앱의 "서버 주소"에 넣어요. 빌드할 때 `--dart-define=SERVER=https://주소`를 붙이면 앱이 주소를 묻지 않아요.
+
+secret 열쇠는 모든 사진과 친구 목록을 읽고 지울 수 있어요. 앱, 깃허브, 대화창에 넣지 않아요. 새어 나갔으면 Supabase에서 새로 만들고 예전 것은 지워요.
+
+올리기 전에 내 컴퓨터에서 Supabase만 붙여 볼 수도 있어요. `server/.env.example`을 `server/.env`로 복사해 채우고 켜요.
+
+```powershell
+cd server; node --env-file=.env server.js --local
+```
+
+무료라서 생기는 한도예요.
+
+- 15분 동안 아무도 안 쓰면 서버가 쉬어요. 다음에 처음 여는 사람은 1분쯤 기다려요.
+- Supabase는 7일 동안 거의 안 쓰면 멈춰요. 메일이 오고, Supabase 화면에서 다시 켜요.
+- 사진 한 장은 50MB, 모두 합쳐 1GB까지예요. 한꺼번에 올리는 사진은 3장까지 받아요.
+- 사진을 주고받는 양은 Render와 Supabase 모두 한 달에 5GB까지예요. 4MB 사진 한 장을 둘이 열면 Render에서 12MB쯤 써서, 한 달에 400장 남짓이에요. 넘으면 Render가 다음 달까지 서버를 멈춰요. Render에 카드를 등록해 두었으면 멈추지 않고 요금(1GB에 $0.15)이 나와요.
+- 새 버전을 올리는 1분쯤은 예전 서버와 새 서버가 같이 떠 있어서, 그때 바꾼 친구 목록이나 보정이 되돌아갈 수 있어요.
+- 서버 주소를 아는 사람은 누구나 등록할 수 있어요.
 
 ## 로고
 

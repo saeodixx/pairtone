@@ -166,7 +166,7 @@ class Account extends ChangeNotifier {
       req.contentLength = body.length;
       if (token != null) req.headers.set('authorization', 'Bearer $token');
       req.add(body);
-      final res = await req.close().timeout(const Duration(seconds: 15));
+      final res = await req.close().timeout(wakeLimit);
       final m = jsonDecode(await utf8.decodeStream(res)) as Map;
       if (res.statusCode != 200) throw ServerException(m['error'] as String? ?? '서버가 응답하지 않아요.');
       return m;

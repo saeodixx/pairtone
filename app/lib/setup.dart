@@ -48,7 +48,7 @@ class _SetupState extends State<Setup> {
       _error = null;
     });
     try {
-      await widget.account.signUp(at, id, _name.text);
+      await waking(context, widget.account.signUp(at, id, _name.text));
     } on ServerException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
